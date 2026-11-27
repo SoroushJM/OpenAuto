@@ -29,6 +29,7 @@ public class LauncherActivity extends Activity implements ConnectionManager.List
     private TextView statusText;
     private ConnectionManager cm;
     private Prefs prefs;
+    private boolean launcherResumed;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -54,7 +55,10 @@ public class LauncherActivity extends Activity implements ConnectionManager.List
         settings.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         self.setOnClickListener(v -> onSelfMode());
         wireless.setOnClickListener(v -> onWireless());
-        wired.setOnClickListener(v -> onWired(null));
+        wired.setOnClickListener(v -> {
+            if (cm.holdingWiredScreen()) cm.stop();
+            else onWired(null);
+        });
         minimize.setOnClickListener(v -> onMinimize());
         handleUsbIntent(getIntent());
     }
@@ -94,7 +98,23 @@ public class LauncherActivity extends Activity implements ConnectionManager.List
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         cm.setUiFocused(hasFocus); // a system dialog (USB permission) in front of us takes the focus
-        if (hasFocus) Insets.systemBars(getWindow());
+        if (hasFocus) {
+            Insets.systemBars(getWindow());
+            openWiredIfReady();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        launcherResumed = true;
+        openWiredIfReady();
+    }
+
+    @Override
+    protected void onPause() {
+        launcherResumed = false;
+        super.onPause();
     }
 
     @Override
@@ -116,6 +136,7 @@ public class LauncherActivity extends Activity implements ConnectionManager.List
     @Override
     public void onConnectionChanged(ConnectionManager m) {
         render();
+        openWiredIfReady();
     }
 
     @Override
@@ -126,13 +147,17 @@ public class LauncherActivity extends Activity implements ConnectionManager.List
 
     // ---- actions ---------------------------------------------------------------------------------
 
+    private void openWiredIfReady() {
+        if (cm.takeWiredLaunch(launcherResumed, hasWindowFocus())) ProjectionActivity.open(this);
+    }
+
     private void onWired(UsbDevice device) {
         if (!cm.usbHostAvailable()) {
             Dialogs.info(this, getString(R.string.wired), getString(R.string.wired_no_host));
             return;
         }
         if (cm.isBusy()) {
-            ProjectionActivity.open(this);
+            if (!cm.holdingWiredScreen() && device == null) ProjectionActivity.open(this);
             return;
         }
         cm.clearError();
@@ -141,13 +166,13 @@ public class LauncherActivity extends Activity implements ConnectionManager.List
             Dialogs.info(this, getString(R.string.wired), cm.detail());
             return;
         }
-        ProjectionActivity.open(this);
+        openWiredIfReady();
     }
 
     @SuppressLint("MissingPermission") // Perms.hasBluetooth() checked first
     private void onWireless() {
         if (cm.isBusy()) {
-            ProjectionActivity.open(this);
+            if (!cm.holdingWiredScreen()) ProjectionActivity.open(this);
             return;
         }
         if (prefs.wirelessAuto() && cm.wirelessCapable()) {
@@ -199,7 +224,7 @@ public class LauncherActivity extends Activity implements ConnectionManager.List
             return;
         }
         if (cm.isBusy()) {
-            ProjectionActivity.open(this);
+            if (!cm.holdingWiredScreen()) ProjectionActivity.open(this);
             return;
         }
         Intent aa = SelfMode.openAndroidAuto(this);
@@ -239,12 +264,14 @@ public class LauncherActivity extends Activity implements ConnectionManager.List
 
         // The accent tile follows the detected phone, as in the reference's two states.
         styleMain(wireless, !phoneOnUsb, wirelessStatus, busy && !cm.isUsb());
-        styleMain(wired, phoneOnUsb, getString(wiredStatus), phoneOnUsb || (busy && cm.isUsb()));
+        styleMain(wired, phoneOnUsb, cm.holdingWiredScreen() ? getString(R.string.cancel) : getString(wiredStatus), phoneOnUsb || (busy && cm.isUsb()));
 
         String head;
         int color;
         boolean dot;
         switch (p) {
+            case USB_PERMISSION: head = getString(R.string.wired_permission); color = R.color.fg; dot = true; break;
+            case USB_SWITCHING: head = getString(R.string.phase_switching); color = R.color.fg; dot = true; break;
             case PROJECTING: // the launcher is showing, so nothing is being projected right now
             case READY: head = getString(R.string.status_connected); color = R.color.fg; dot = true; break;
             case ERROR: head = cm.detail() == null ? getString(R.string.status_error) : cm.detail(); color = R.color.danger; dot = false; break;

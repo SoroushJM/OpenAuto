@@ -347,6 +347,7 @@ public class ProjectionActivity extends Activity implements ConnectionManager.Li
     }
 
     public static void open(Activity from) {
+        if (ConnectionManager.get(from).holdingWiredScreen()) return;
         from.startActivity(new Intent(from, ProjectionActivity.class));
     }
 }

@@ -90,6 +90,7 @@ public final class ConnectionManager implements Session.Listener {
     private String detail;
     private String lastError;
     private boolean usbMode;
+    private final WiredLaunchGate wiredLaunch = new WiredLaunchGate();
     private boolean wirelessMode;
     private Hotspot hotspot;
     private Runnable btWait; // waiting for Bluetooth to come on before the hotspot starts
@@ -160,12 +161,13 @@ public final class ConnectionManager implements Session.Listener {
 
     private void setPhase(Phase p, String d) {
         boolean resumed = p == Phase.PROJECTING && phase != Phase.PROJECTING;
+        if (p == Phase.IDLE || p == Phase.ERROR) wiredLaunch.clear();
         phase = p;
         detail = d;
         if (p == Phase.ERROR) lastError = d;
         addLog(p + (d == null ? "" : ": " + d));
         for (Listener l : new ArrayList<>(listeners)) l.onConnectionChanged(this);
-        if (resumed) bringProjectionToFront();
+        if (resumed && !usbMode) bringProjectionToFront();
     }
 
     /** Video started (first time or after a reconnect): make sure the projection screen is showing. */
@@ -216,6 +218,7 @@ public final class ConnectionManager implements Session.Listener {
         userStopped = false;
         retries = 0;
         usbMode = true;
+        wiredLaunch.begin();
         wirelessMode = false;
         if (device == null) device = findUsbCandidate();
         if (device == null) {
@@ -223,6 +226,14 @@ public final class ConnectionManager implements Session.Listener {
             return;
         }
         proceedUsb(device);
+    }
+
+    boolean holdingWiredScreen() {
+        return usbMode && (phase == Phase.USB_PERMISSION || phase == Phase.USB_SWITCHING);
+    }
+
+    boolean takeWiredLaunch(boolean resumed, boolean focused) {
+        return wiredLaunch.take(usbMode, phase, resumed, focused);
     }
 
     private void proceedUsb(UsbDevice device) {
@@ -768,7 +779,7 @@ public final class ConnectionManager implements Session.Listener {
         main.post(() -> {
             if (s != session) return;
             if (!projected && leaveProjection != null) leaveProjection.run(); // session stays up; the launcher tile returns
-            else if (projected) bringProjectionToFront();
+            else if (projected && !usbMode) bringProjectionToFront();
         });
     }
 
